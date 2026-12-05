@@ -1,0 +1,15 @@
+# Node / Frontend
+node_modules/
+frontend/dist/
+frontend/.env.local
+
+# .NET / Backend
+**/bin/
+**/obj/
+.vs/
+*.user
+*.suo
+
+# OS / Misc
+.DS_Store
+Thumbs.db

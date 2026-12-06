@@ -49,4 +49,14 @@ public class AttendanceController : ControllerBase
         var result = await _attendanceService.GetStudentAttendanceHistoryAsync(studentId);
         return Ok(ApiResponse<List<AttendanceRecordDto>>.Ok(result));
     }
+
+    [HttpGet("sessions")]
+    public async Task<ActionResult<ApiResponse<List<ClassSessionSummaryDto>>>> GetClassSessions(
+        [FromQuery] int? batchId,
+        [FromQuery] int? year,
+        [FromQuery] int? month)
+    {
+        var result = await _attendanceService.GetClassSessionsAsync(batchId, year, month);
+        return Ok(ApiResponse<List<ClassSessionSummaryDto>>.Ok(result));
+    }
 }

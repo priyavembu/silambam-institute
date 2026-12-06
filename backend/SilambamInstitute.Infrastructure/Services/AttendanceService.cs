@@ -173,4 +173,49 @@ public class AttendanceService : IAttendanceService
             })
             .ToListAsync();
     }
+
+    public async Task<List<ClassSessionSummaryDto>> GetClassSessionsAsync(int? batchId = null, int? year = null, int? month = null)
+    {
+        var query = _context.AttendanceRecords
+            .Include(a => a.Batch)
+            .AsNoTracking()
+            .AsQueryable();
+
+        if (batchId.HasValue && batchId.Value > 0)
+            query = query.Where(a => a.BatchId == batchId.Value);
+
+        if (year.HasValue && year.Value > 0)
+        {
+            if (month.HasValue && month.Value is >= 1 and <= 12)
+            {
+                var start = new DateTime(year.Value, month.Value, 1, 0, 0, 0, DateTimeKind.Utc);
+                var end = start.AddMonths(1);
+                query = query.Where(a => a.Date >= start && a.Date < end);
+            }
+            else
+            {
+                var start = new DateTime(year.Value, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+                var end = start.AddYears(1);
+                query = query.Where(a => a.Date >= start && a.Date < end);
+            }
+        }
+
+        var records = await query.ToListAsync();
+
+        return records
+            .GroupBy(r => new { Date = r.Date.Date, r.BatchId, BatchName = r.Batch?.Name ?? "Class" })
+            .Select(g => new ClassSessionSummaryDto
+            {
+                Date = g.Key.Date,
+                BatchId = g.Key.BatchId,
+                BatchName = g.Key.BatchName,
+                TotalMarked = g.Count(),
+                PresentCount = g.Count(x => x.Status == "Present"),
+                AbsentCount = g.Count(x => x.Status == "Absent"),
+                LateCount = g.Count(x => x.Status == "Late")
+            })
+            .OrderByDescending(s => s.Date)
+            .ThenBy(s => s.BatchName)
+            .ToList();
+    }
 }

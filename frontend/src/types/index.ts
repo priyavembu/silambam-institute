@@ -169,6 +169,17 @@ export interface MonthlyAttendanceReport {
   students: StudentMonthlyAttendanceSummary[];
 }
 
+export interface ClassSessionSummary {
+  date: string;
+  batchId: number;
+  batchName: string;
+  totalMarked: number;
+  presentCount: number;
+  absentCount: number;
+  lateCount: number;
+  attendanceRate: number;
+}
+
 export interface DashboardStats {
   totalStudents: number;
   activeStudents: number;

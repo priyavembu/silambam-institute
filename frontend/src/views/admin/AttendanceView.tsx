@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { api } from "../../services/api";
-import { Batch, DailyAttendanceReport, MonthlyAttendanceReport, Student } from "../../types";
+import { Batch, ClassSessionSummary, DailyAttendanceReport, MonthlyAttendanceReport, Student } from "../../types";
 import {
   CalendarCheck,
   CheckCircle2,
@@ -21,7 +21,7 @@ import {
 import { StaffAttendanceRecord } from "../../types";
 
 export const AttendanceView: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<"mark" | "daily" | "monthly" | "staff">("mark");
+  const [activeTab, setActiveTab] = useState<"mark" | "sessions" | "daily" | "monthly" | "staff">("mark");
   const [batches, setBatches] = useState<Batch[]>([]);
   const [selectedBatchId, setSelectedBatchId] = useState<number | "">("");
   const [selectedDate, setSelectedDate] = useState<string>(
@@ -131,6 +131,12 @@ export const AttendanceView: React.FC = () => {
   const [monthlyMonth, setMonthlyMonth] = useState<number>(new Date().getMonth() + 1);
   const [monthlyReport, setMonthlyReport] = useState<MonthlyAttendanceReport | null>(null);
 
+  // Class Sessions Conducted state (for irregular classes)
+  const [classSessions, setClassSessions] = useState<ClassSessionSummary[]>([]);
+  const [sessionFilterBatch, setSessionFilterBatch] = useState<string>("all");
+  const [sessionFilterMonth, setSessionFilterMonth] = useState<string>("all");
+  const [alreadyMarkedForDate, setAlreadyMarkedForDate] = useState(false);
+
   useEffect(() => {
     api.getBatches().then((b) => {
       setBatches(b);
@@ -140,20 +146,29 @@ export const AttendanceView: React.FC = () => {
     });
   }, []);
 
-  // Fetch students when batch changes for marking attendance
+  // Fetch students AND any already-saved attendance for (batch, date)
   useEffect(() => {
     if (typeof selectedBatchId === "number") {
-      api.getStudentsByBatch(selectedBatchId).then((studs) => {
+      Promise.all([
+        api.getStudentsByBatch(selectedBatchId),
+        api.getDailyAttendance(selectedDate, selectedBatchId).catch(() => null),
+      ]).then(([studs, existingDaily]) => {
         setBatchStudents(studs);
-        // Default all to Present
         const initial: Record<number, { status: string; remarks: string }> = {};
+        const hasExisting = Boolean(existingDaily && existingDaily.records.length > 0);
+        setAlreadyMarkedForDate(hasExisting);
+
         studs.forEach((s) => {
-          initial[s.id] = { status: "Present", remarks: "" };
+          const saved = existingDaily?.records.find((r) => r.studentId === s.id);
+          initial[s.id] = {
+            status: saved ? saved.status : "Present",
+            remarks: saved?.remarks || "",
+          };
         });
         setAttendanceState(initial);
       });
     }
-  }, [selectedBatchId]);
+  }, [selectedBatchId, selectedDate]);
 
   // Fetch Daily Report
   const fetchDailyReport = async () => {
@@ -183,10 +198,24 @@ export const AttendanceView: React.FC = () => {
     }
   };
 
+  // Fetch Class Sessions Conducted
+  const fetchClassSessions = async () => {
+    try {
+      const bId = sessionFilterBatch !== "all" ? parseInt(sessionFilterBatch, 10) : undefined;
+      const m = sessionFilterMonth !== "all" ? parseInt(sessionFilterMonth, 10) : undefined;
+      const y = m ? monthlyYear : undefined;
+      const data = await api.getClassSessions(bId, y, m);
+      setClassSessions(data);
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
   useEffect(() => {
     if (activeTab === "daily") fetchDailyReport();
     if (activeTab === "monthly") fetchMonthlyReport();
-  }, [activeTab, selectedBatchId, selectedDate, monthlyYear, monthlyMonth]);
+    if (activeTab === "sessions") fetchClassSessions();
+  }, [activeTab, selectedBatchId, selectedDate, monthlyYear, monthlyMonth, sessionFilterBatch, sessionFilterMonth]);
 
   const handleMarkAll = (status: string) => {
     setAttendanceState((prev) => {
@@ -253,7 +282,7 @@ export const AttendanceView: React.FC = () => {
       </div>
 
       {/* Tabs */}
-      <div className="flex space-x-2 border-b border-slate-800 pb-2">
+      <div className="flex flex-wrap gap-2 border-b border-slate-800 pb-2">
         <button
           onClick={() => setActiveTab("mark")}
           className={`flex items-center space-x-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all ${
@@ -264,6 +293,18 @@ export const AttendanceView: React.FC = () => {
         >
           <CalendarCheck className="w-4 h-4" />
           <span>Mark Attendance</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab("sessions")}
+          className={`flex items-center space-x-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all ${
+            activeTab === "sessions"
+              ? "bg-slate-800 text-emerald-400 border border-emerald-800/60"
+              : "text-slate-400 hover:text-white"
+          }`}
+        >
+          <Users className="w-4 h-4" />
+          <span>Class Sessions Held</span>
         </button>
 
         <button
@@ -287,7 +328,7 @@ export const AttendanceView: React.FC = () => {
           }`}
         >
           <Award className="w-4 h-4" />
-          <span>Monthly Matrix</span>
+          <span>Monthly & Class Report</span>
         </button>
 
         <button
@@ -340,6 +381,11 @@ export const AttendanceView: React.FC = () => {
                   onChange={(e) => setSelectedDate(e.target.value)}
                   className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs"
                 />
+                {alreadyMarkedForDate && (
+                  <span className="ml-2 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-950 text-emerald-400 border border-emerald-800">
+                    ✓ Already Recorded (Editing)
+                  </span>
+                )}
               </div>
             </div>
 
@@ -449,7 +495,122 @@ export const AttendanceView: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 2: DAILY REPORT */}
+      {/* TAB 2: CLASS SESSIONS HELD (IRREGULAR CLASSES TRACKER) */}
+      {activeTab === "sessions" && (
+        <div className="space-y-6">
+          <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800 flex flex-wrap items-center justify-between gap-4">
+            <div className="flex flex-wrap items-center gap-4">
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1 font-medium">Filter by Class / Batch</label>
+                <select
+                  value={sessionFilterBatch}
+                  onChange={(e) => setSessionFilterBatch(e.target.value)}
+                  className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs"
+                >
+                  <option value="all">All Classes / Batches</option>
+                  {batches.map((b) => (
+                    <option key={b.id} value={b.id.toString()}>
+                      {b.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1 font-medium">Filter by Month</label>
+                <select
+                  value={sessionFilterMonth}
+                  onChange={(e) => setSessionFilterMonth(e.target.value)}
+                  className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs"
+                >
+                  <option value="all">All Months</option>
+                  {Array.from({ length: 12 }, (_, i) => (
+                    <option key={i + 1} value={(i + 1).toString()}>
+                      {new Date(2026, i, 1).toLocaleString("en-US", { month: "long" })}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="text-right">
+              <span className="text-[11px] text-slate-400 block">Total Classes Conducted</span>
+              <span className="text-xl font-black text-emerald-400">{classSessions.length} Sessions</span>
+            </div>
+          </div>
+
+          <div className="bg-slate-900 border border-slate-800 rounded-3xl overflow-hidden shadow-xl">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-950/70 text-slate-400 font-semibold border-b border-slate-800 uppercase tracking-wider">
+                  <tr>
+                    <th className="py-3 px-4">Class Date</th>
+                    <th className="py-3 px-4">Class / Batch Name</th>
+                    <th className="py-3 px-4">Students Marked</th>
+                    <th className="py-3 px-4">Present</th>
+                    <th className="py-3 px-4">Absent</th>
+                    <th className="py-3 px-4">Attendance %</th>
+                    <th className="py-3 px-4 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800">
+                  {classSessions.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-10 text-center text-slate-500">
+                        No class sessions recorded for this filter yet. Mark attendance whenever a class is held!
+                      </td>
+                    </tr>
+                  ) : (
+                    classSessions.map((sess, idx) => {
+                      const dateStr = sess.date.split("T")[0];
+                      return (
+                        <tr key={`${sess.batchId}-${dateStr}-${idx}`} className="hover:bg-slate-800/40">
+                          <td className="py-3.5 px-4 font-mono font-bold text-amber-400">{dateStr}</td>
+                          <td className="py-3.5 px-4 font-bold text-white">{sess.batchName}</td>
+                          <td className="py-3.5 px-4 text-slate-300">{sess.totalMarked}</td>
+                          <td className="py-3.5 px-4 text-emerald-400 font-bold">{sess.presentCount}</td>
+                          <td className="py-3.5 px-4 text-red-400 font-bold">{sess.absentCount}</td>
+                          <td className="py-3.5 px-4">
+                            <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-800 text-amber-300">
+                              {sess.attendanceRate}%
+                            </span>
+                          </td>
+                          <td className="py-3.5 px-4 text-right space-x-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedBatchId(sess.batchId);
+                                setSelectedDate(dateStr);
+                                setActiveTab("daily");
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-[11px]"
+                            >
+                              View Students
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedBatchId(sess.batchId);
+                                setSelectedDate(dateStr);
+                                setActiveTab("mark");
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-[11px]"
+                            >
+                              Edit
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: DAILY REPORT */}
       {activeTab === "daily" && (
         <div className="space-y-6">
           <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800 flex flex-wrap items-center gap-4">
@@ -603,54 +764,113 @@ export const AttendanceView: React.FC = () => {
             </div>
           </div>
 
-          {monthlyReport && (
-            <div className="bg-slate-900 border border-slate-800 rounded-3xl overflow-hidden shadow-xl">
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-950/70 text-slate-400 font-semibold border-b border-slate-800 uppercase tracking-wider">
-                    <tr>
-                      <th className="py-3 px-4">Student ID</th>
-                      <th className="py-3 px-4">Student Name</th>
-                      <th className="py-3 px-4">Total Sessions</th>
-                      <th className="py-3 px-4">Present</th>
-                      <th className="py-3 px-4">Absent</th>
-                      <th className="py-3 px-4">Turnout %</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800">
-                    {monthlyReport.students.length === 0 ? (
-                      <tr>
-                        <td colSpan={6} className="py-8 text-center text-slate-500">
-                          No students in this batch.
-                        </td>
-                      </tr>
-                    ) : (
-                      monthlyReport.students.map((st) => (
-                        <tr key={st.studentId} className="hover:bg-slate-800/40">
-                          <td className="py-3.5 px-4 font-mono font-bold text-amber-400">{st.studentCustomId}</td>
-                          <td className="py-3.5 px-4 font-bold text-white">{st.studentName}</td>
-                          <td className="py-3.5 px-4 text-slate-300">{st.totalSessions}</td>
-                          <td className="py-3.5 px-4 text-emerald-400 font-bold">{st.presentCount}</td>
-                          <td className="py-3.5 px-4 text-red-400 font-bold">{st.absentCount}</td>
-                          <td className="py-3.5 px-4">
-                            <span
-                              className={`px-2 py-0.5 rounded-full font-bold text-[11px] ${
-                                st.percentage >= 75
-                                  ? "text-emerald-400 bg-emerald-950/80"
-                                  : "text-amber-400 bg-amber-950/80"
-                              }`}
-                            >
-                              {st.percentage}%
-                            </span>
-                          </td>
+          {monthlyReport && (() => {
+            const sessionDates = Array.from(
+              new Set(
+                monthlyReport.students.flatMap((st) => Object.keys(st.dayStatuses || {}))
+              )
+            ).sort();
+
+            return (
+              <div className="space-y-4">
+                <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800 flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <span className="text-xs text-slate-400">Class / Batch:</span>
+                    <span className="ml-2 text-sm font-bold text-white">{monthlyReport.batchName}</span>
+                  </div>
+                  <div>
+                    <span className="text-xs text-slate-400">Classes Conducted This Month:</span>
+                    <span className="ml-2 px-2.5 py-1 rounded-full text-xs font-black bg-emerald-950 text-emerald-400 border border-emerald-800">
+                      {sessionDates.length} Class{sessionDates.length === 1 ? "" : "es"} Held
+                    </span>
+                  </div>
+                </div>
+
+                <div className="bg-slate-900 border border-slate-800 rounded-3xl overflow-hidden shadow-xl">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-slate-950/70 text-slate-400 font-semibold border-b border-slate-800 uppercase tracking-wider">
+                        <tr>
+                          <th className="py-3 px-4">Student ID</th>
+                          <th className="py-3 px-4">Student Name</th>
+                          <th className="py-3 px-4">Classes Held</th>
+                          <th className="py-3 px-4">Present</th>
+                          <th className="py-3 px-4">Absent</th>
+                          <th className="py-3 px-4">Turnout %</th>
+                          {sessionDates.map((d) => (
+                            <th key={d} className="py-3 px-2 text-center font-mono text-[10px] text-amber-400">
+                              {d.slice(8, 10)}/{d.slice(5, 7)}
+                            </th>
+                          ))}
                         </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
+                      </thead>
+                      <tbody className="divide-y divide-slate-800">
+                        {monthlyReport.students.length === 0 ? (
+                          <tr>
+                            <td colSpan={6 + sessionDates.length} className="py-8 text-center text-slate-500">
+                              No students in this batch.
+                            </td>
+                          </tr>
+                        ) : (
+                          monthlyReport.students.map((st) => (
+                            <tr key={st.studentId} className="hover:bg-slate-800/40">
+                              <td className="py-3.5 px-4 font-mono font-bold text-amber-400">{st.studentCustomId}</td>
+                              <td className="py-3.5 px-4 font-bold text-white">{st.studentName}</td>
+                              <td className="py-3.5 px-4 text-slate-300">{st.totalSessions}</td>
+                              <td className="py-3.5 px-4 text-emerald-400 font-bold">{st.presentCount}</td>
+                              <td className="py-3.5 px-4 text-red-400 font-bold">{st.absentCount}</td>
+                              <td className="py-3.5 px-4">
+                                <span
+                                  className={`px-2 py-0.5 rounded-full font-bold text-[11px] ${
+                                    st.percentage >= 75
+                                      ? "text-emerald-400 bg-emerald-950/80"
+                                      : "text-amber-400 bg-amber-950/80"
+                                  }`}
+                                >
+                                  {st.percentage}%
+                                </span>
+                              </td>
+                              {sessionDates.map((d) => {
+                                const status = st.dayStatuses?.[d];
+                                const short =
+                                  status === "Present"
+                                    ? "P"
+                                    : status === "Absent"
+                                    ? "A"
+                                    : status === "Late"
+                                    ? "L"
+                                    : status === "Excused"
+                                    ? "E"
+                                    : "—";
+                                const badgeClass =
+                                  status === "Present"
+                                    ? "bg-emerald-950 text-emerald-400 border-emerald-800"
+                                    : status === "Absent"
+                                    ? "bg-red-950 text-red-400 border-red-800"
+                                    : status
+                                    ? "bg-amber-950 text-amber-300 border-amber-800"
+                                    : "bg-slate-950 text-slate-600 border-slate-800";
+                                return (
+                                  <td key={d} className="py-3 px-2 text-center">
+                                    <span
+                                      title={`${d}: ${status || "Not Marked"}`}
+                                      className={`inline-block w-6 py-0.5 rounded border text-[10px] font-bold ${badgeClass}`}
+                                    >
+                                      {short}
+                                    </span>
+                                  </td>
+                                );
+                              })}
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
         </div>
       )}
 

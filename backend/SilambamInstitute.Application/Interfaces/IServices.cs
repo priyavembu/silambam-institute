@@ -48,6 +48,7 @@ public interface IAttendanceService
     Task<DailyAttendanceReportDto> GetDailyReportAsync(DateTime date, int? batchId = null);
     Task<MonthlyAttendanceReportDto> GetMonthlyReportAsync(int year, int month, int batchId);
     Task<List<AttendanceRecordDto>> GetStudentAttendanceHistoryAsync(int studentId);
+    Task<List<ClassSessionSummaryDto>> GetClassSessionsAsync(int? batchId = null, int? year = null, int? month = null);
 }
 
 public interface IDashboardService

@@ -71,3 +71,15 @@ public class StudentMonthlyAttendanceSummaryDto
     public double Percentage => TotalSessions > 0 ? Math.Round((double)PresentCount / TotalSessions * 100, 1) : 0;
     public Dictionary<string, string> DayStatuses { get; set; } = new(); // "2026-10-01" -> "Present"
 }
+
+public class ClassSessionSummaryDto
+{
+    public DateTime Date { get; set; }
+    public int BatchId { get; set; }
+    public string BatchName { get; set; } = string.Empty;
+    public int TotalMarked { get; set; }
+    public int PresentCount { get; set; }
+    public int AbsentCount { get; set; }
+    public int LateCount { get; set; }
+    public double AttendanceRate => TotalMarked > 0 ? Math.Round((double)PresentCount / TotalMarked * 100, 1) : 0;
+}

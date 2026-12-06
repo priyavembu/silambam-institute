@@ -2,6 +2,7 @@ import {
   ApiResponse,
   AuthUser,
   Batch,
+  ClassSessionSummary,
   DailyAttendanceReport,
   DashboardStats,
   FeePayment,
@@ -212,6 +213,14 @@ export const api = {
     ),
   getStudentAttendance: (studentId: number) =>
     request<any[]>(`/attendance/student/${studentId}`),
+  getClassSessions: (batchId?: number, year?: number, month?: number) => {
+    const query = new URLSearchParams();
+    if (batchId) query.set("batchId", batchId.toString());
+    if (year) query.set("year", year.toString());
+    if (month) query.set("month", month.toString());
+    const qs = query.toString();
+    return request<ClassSessionSummary[]>(`/attendance/sessions${qs ? `?${qs}` : ""}`);
+  },
 
   // Dashboard
   getDashboardStats: () => request<DashboardStats>("/dashboard/stats"),

@@ -112,13 +112,15 @@ public class AttendanceService : IAttendanceService
         var startOfMonth = new DateTime(year, month, 1, 0, 0, 0, DateTimeKind.Utc);
         var endOfMonth = startOfMonth.AddMonths(1);
 
-        var students = await _context.Students
-            .Where(s => s.BatchId == batchId && s.Status == "Active")
-            .OrderBy(s => s.FullName)
-            .ToListAsync();
-
         var records = await _context.AttendanceRecords
             .Where(a => a.BatchId == batchId && a.Date >= startOfMonth && a.Date < endOfMonth)
+            .ToListAsync();
+
+        var attendedStudentIds = records.Select(r => r.StudentId).Distinct().ToList();
+
+        var students = await _context.Students
+            .Where(s => s.Status == "Active" && (s.BatchId == batchId || attendedStudentIds.Contains(s.Id)))
+            .OrderBy(s => s.FullName)
             .ToListAsync();
 
         var studentSummaries = new List<StudentMonthlyAttendanceSummaryDto>();

@@ -115,8 +115,14 @@ export const AttendanceView: React.FC = () => {
   };
 
 
-  // Mark Attendance state
+  // Mark Attendance state (all active students + filters + multi-class selection)
   const [batchStudents, setBatchStudents] = useState<Student[]>([]);
+  const [selectedForClass, setSelectedForClass] = useState<Record<number, boolean>>({});
+  const [markSearch, setMarkSearch] = useState("");
+  const [markFilterBatch, setMarkFilterBatch] = useState<string>("all");
+  const [markFilterDiscipline, setMarkFilterDiscipline] = useState<string>("all");
+  const [markFilterBelt, setMarkFilterBelt] = useState<string>("all");
+  const [showOnlySelected, setShowOnlySelected] = useState(false);
   const [attendanceState, setAttendanceState] = useState<
     Record<number, { status: string; remarks: string }>
   >({});
@@ -146,15 +152,17 @@ export const AttendanceView: React.FC = () => {
     });
   }, []);
 
-  // Fetch students AND any already-saved attendance for (batch, date)
+  // Fetch ALL active students AND any already-saved attendance for (selectedBatchId, selectedDate)
   useEffect(() => {
     if (typeof selectedBatchId === "number") {
       Promise.all([
-        api.getStudentsByBatch(selectedBatchId),
+        api.getStudents({ status: "Active", pageSize: 200 }),
         api.getDailyAttendance(selectedDate, selectedBatchId).catch(() => null),
-      ]).then(([studs, existingDaily]) => {
+      ]).then(([pagedStuds, existingDaily]) => {
+        const studs = pagedStuds.items;
         setBatchStudents(studs);
         const initial: Record<number, { status: string; remarks: string }> = {};
+        const initialSelected: Record<number, boolean> = {};
         const hasExisting = Boolean(existingDaily && existingDaily.records.length > 0);
         setAlreadyMarkedForDate(hasExisting);
 
@@ -164,8 +172,11 @@ export const AttendanceView: React.FC = () => {
             status: saved ? saved.status : "Present",
             remarks: saved?.remarks || "",
           };
+          // Include if already saved for this class+date, OR (if new session) enrolled in this batch
+          initialSelected[s.id] = hasExisting ? Boolean(saved) : s.batchId === selectedBatchId;
         });
         setAttendanceState(initial);
+        setSelectedForClass(initialSelected);
       });
     }
   }, [selectedBatchId, selectedDate]);
@@ -217,11 +228,63 @@ export const AttendanceView: React.FC = () => {
     if (activeTab === "sessions") fetchClassSessions();
   }, [activeTab, selectedBatchId, selectedDate, monthlyYear, monthlyMonth, sessionFilterBatch, sessionFilterMonth]);
 
+  const uniqueDisciplines = Array.from(
+    new Set(batchStudents.map((s) => s.trainingCategory).filter(Boolean))
+  );
+  const uniqueBelts = Array.from(
+    new Set(batchStudents.map((s) => s.beltLevel).filter(Boolean))
+  );
+
+  const filteredMarkStudents = batchStudents.filter((s) => {
+    if (showOnlySelected && !selectedForClass[s.id]) return false;
+    if (markFilterBatch === "this_class" && s.batchId !== selectedBatchId) return false;
+    if (
+      markFilterBatch !== "all" &&
+      markFilterBatch !== "this_class" &&
+      (s.batchId?.toString() || "none") !== markFilterBatch
+    )
+      return false;
+    if (markFilterDiscipline !== "all" && s.trainingCategory !== markFilterDiscipline) return false;
+    if (markFilterBelt !== "all" && s.beltLevel !== markFilterBelt) return false;
+    if (markSearch.trim()) {
+      const q = markSearch.toLowerCase();
+      const match =
+        s.fullName.toLowerCase().includes(q) ||
+        s.studentId.toLowerCase().includes(q) ||
+        s.phone.toLowerCase().includes(q);
+      if (!match) return false;
+    }
+    return true;
+  });
+
+  const selectedCount = batchStudents.filter((s) => selectedForClass[s.id]).length;
+
+  const handleToggleStudent = (studentId: number) => {
+    setSelectedForClass((prev) => ({ ...prev, [studentId]: !prev[studentId] }));
+  };
+
+  const handleSelectFiltered = (select: boolean) => {
+    setSelectedForClass((prev) => {
+      const next = { ...prev };
+      filteredMarkStudents.forEach((s) => {
+        next[s.id] = select;
+      });
+      return next;
+    });
+  };
+
   const handleMarkAll = (status: string) => {
     setAttendanceState((prev) => {
       const next = { ...prev };
-      batchStudents.forEach((s) => {
+      filteredMarkStudents.forEach((s) => {
         next[s.id] = { ...next[s.id], status };
+      });
+      return next;
+    });
+    setSelectedForClass((prev) => {
+      const next = { ...prev };
+      filteredMarkStudents.forEach((s) => {
+        next[s.id] = true;
       });
       return next;
     });
@@ -232,6 +295,7 @@ export const AttendanceView: React.FC = () => {
       ...prev,
       [studentId]: { ...prev[studentId], status },
     }));
+    setSelectedForClass((prev) => ({ ...prev, [studentId]: true }));
   };
 
   const handleRemarksChange = (studentId: number, remarks: string) => {
@@ -243,10 +307,15 @@ export const AttendanceView: React.FC = () => {
 
   const handleSaveAttendance = async () => {
     if (typeof selectedBatchId !== "number") return;
+    const studentsToSave = batchStudents.filter((s) => selectedForClass[s.id]);
+    if (studentsToSave.length === 0) {
+      alert("Please select at least 1 student for this class before saving.");
+      return;
+    }
     setSaving(true);
     setSuccessMsg(null);
     try {
-      const items = batchStudents.map((s) => ({
+      const items = studentsToSave.map((s) => ({
         studentId: s.id,
         status: attendanceState[s.id]?.status || "Present",
         remarks: attendanceState[s.id]?.remarks || undefined,
@@ -258,7 +327,8 @@ export const AttendanceView: React.FC = () => {
         attendances: items,
       });
 
-      setSuccessMsg("Attendance successfully recorded!");
+      setAlreadyMarkedForDate(true);
+      setSuccessMsg(`Attendance saved for ${studentsToSave.length} student(s) in this class!`);
       setTimeout(() => setSuccessMsg(null), 4000);
     } catch (err: any) {
       alert(err.message || "Could not save attendance.");
@@ -389,58 +459,169 @@ export const AttendanceView: React.FC = () => {
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="px-3 py-1.5 rounded-xl bg-emerald-950/60 border border-emerald-800 text-emerald-300 font-bold text-xs">
+                {selectedCount} Selected for This Class
+              </span>
               <button
                 type="button"
                 onClick={() => handleMarkAll("Present")}
                 className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-emerald-400 font-semibold text-xs border border-slate-700"
               >
-                ✓ Mark All Present
+                ✓ Mark Filtered Present
               </button>
               <button
                 type="button"
                 onClick={() => handleMarkAll("Absent")}
                 className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-red-400 font-semibold text-xs border border-slate-700"
               >
-                ✗ Mark All Absent
+                ✗ Mark Filtered Absent
               </button>
+            </div>
+          </div>
+
+          {/* Step 2: Filter Student List (Supports Students Attending Multiple Classes) */}
+          <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-amber-400 uppercase tracking-wider">
+                Filter Students (Students can attend multiple classes)
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowOnlySelected(!showOnlySelected)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-all ${
+                    showOnlySelected
+                      ? "bg-amber-500 text-slate-950 border-amber-500"
+                      : "bg-slate-950 text-slate-300 border-slate-700 hover:border-slate-500"
+                  }`}
+                >
+                  {showOnlySelected ? `Showing Selected (${selectedCount})` : `Show Only Selected (${selectedCount})`}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectFiltered(true)}
+                  className="px-2.5 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 text-slate-300 border border-slate-700 text-[11px]"
+                >
+                  Select Filtered
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectFiltered(false)}
+                  className="px-2.5 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 text-slate-400 border border-slate-700 text-[11px]"
+                >
+                  Unselect Filtered
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-3" />
+                <input
+                  type="text"
+                  placeholder="Search Name, ID, Phone..."
+                  value={markSearch}
+                  onChange={(e) => setMarkSearch(e.target.value)}
+                  className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white placeholder-slate-500 focus:outline-none focus:border-amber-500"
+                />
+              </div>
+
+              <select
+                value={markFilterBatch}
+                onChange={(e) => setMarkFilterBatch(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white focus:outline-none focus:border-amber-500"
+              >
+                <option value="all">All Batches (Show All Students)</option>
+                <option value="this_class">Students Assigned to This Class Only</option>
+                {batches.map((b) => (
+                  <option key={b.id} value={b.id.toString()}>
+                    Batch: {b.name}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={markFilterDiscipline}
+                onChange={(e) => setMarkFilterDiscipline(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white focus:outline-none focus:border-amber-500"
+              >
+                <option value="all">All Disciplines / Arts</option>
+                {uniqueDisciplines.map((d) => (
+                  <option key={d} value={d}>
+                    {d}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={markFilterBelt}
+                onChange={(e) => setMarkFilterBelt(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white focus:outline-none focus:border-amber-500"
+              >
+                <option value="all">All Belt Levels</option>
+                {uniqueBelts.map((belt) => (
+                  <option key={belt} value={belt}>
+                    {belt}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
 
           {/* Student Roster for Marking */}
           <div className="bg-slate-900 border border-slate-800 rounded-3xl overflow-hidden shadow-xl">
-            {batchStudents.length === 0 ? (
+            {filteredMarkStudents.length === 0 ? (
               <div className="py-12 text-center text-slate-500">
-                No active students currently enrolled in this batch.
+                No students match your current filter. Clear filters to see all students.
               </div>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead className="bg-slate-950/70 text-slate-400 font-semibold border-b border-slate-800 uppercase tracking-wider">
                     <tr>
+                      <th className="py-3 px-4 w-10">In Class</th>
                       <th className="py-3 px-4">Student ID</th>
                       <th className="py-3 px-4">Student Name</th>
-                      <th className="py-3 px-4">Belt Rank</th>
+                      <th className="py-3 px-4">Primary Class & Belt</th>
                       <th className="py-3 px-4">Attendance Status</th>
                       <th className="py-3 px-4">Remarks</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800">
-                    {batchStudents.map((s) => {
+                    {filteredMarkStudents.map((s) => {
+                      const isIncluded = Boolean(selectedForClass[s.id]);
                       const currentStatus = attendanceState[s.id]?.status || "Present";
                       return (
-                        <tr key={s.id} className="hover:bg-slate-800/40 transition-colors">
+                        <tr
+                          key={s.id}
+                          className={`transition-colors ${
+                            isIncluded ? "bg-slate-900 hover:bg-slate-800/50" : "opacity-55 hover:opacity-85"
+                          }`}
+                        >
+                          <td className="py-3.5 px-4">
+                            <input
+                              type="checkbox"
+                              checked={isIncluded}
+                              onChange={() => handleToggleStudent(s.id)}
+                              className="w-4 h-4 accent-amber-500 rounded cursor-pointer"
+                            />
+                          </td>
                           <td className="py-3.5 px-4 font-mono font-bold text-amber-400">
                             {s.studentId}
                           </td>
                           <td className="py-3.5 px-4">
                             <span className="font-bold text-white text-sm">{s.fullName}</span>
+                            <span className="block text-[11px] text-slate-400">{s.trainingCategory}</span>
                           </td>
-                          <td className="py-3.5 px-4 text-slate-300">{s.beltLevel}</td>
+                          <td className="py-3.5 px-4 text-slate-300">
+                            <div>{s.batchName || "Unassigned"}</div>
+                            <span className="text-[11px] text-amber-300">{s.beltLevel}</span>
+                          </td>
                           <td className="py-3.5 px-4">
                             <div className="flex items-center gap-1.5">
                               {["Present", "Absent", "Late", "Excused"].map((st) => {
-                                const isSelected = currentStatus === st;
+                                const isSelected = isIncluded && currentStatus === st;
                                 let colorClass = "bg-slate-800 text-slate-400 hover:bg-slate-700";
                                 if (isSelected) {
                                   if (st === "Present") colorClass = "bg-emerald-600 text-white font-bold";
@@ -479,7 +660,10 @@ export const AttendanceView: React.FC = () => {
             )}
 
             {batchStudents.length > 0 && (
-              <div className="p-4 bg-slate-950/80 border-t border-slate-800 flex justify-end">
+              <div className="p-4 bg-slate-950/80 border-t border-slate-800 flex items-center justify-between">
+                <span className="text-xs text-slate-400">
+                  Only the <strong className="text-amber-400">{selectedCount} checked student(s)</strong> will be saved for this class.
+                </span>
                 <button
                   type="button"
                   disabled={saving}
@@ -487,7 +671,7 @@ export const AttendanceView: React.FC = () => {
                   className="px-6 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-sm shadow-md flex items-center gap-2 transition-all disabled:opacity-50"
                 >
                   <Save className="w-4 h-4" />
-                  <span>{saving ? "Saving Record..." : "Save Attendance"}</span>
+                  <span>{saving ? "Saving Record..." : `Save Attendance (${selectedCount})`}</span>
                 </button>
               </div>
             )}
